@@ -40,7 +40,7 @@ jobs:
             10.0.x
       - uses: actions/setup-go@v6
         with:
-          go-version: "1.25"
+          go-version: "1.26"
       - run: go install cuelang.org/go/cmd/cue@v0.17.1
       # The shared export check compares with the CLI of the pinned docuconf-go.
       - name: Install the docuconf CLI
@@ -94,7 +94,7 @@ jobs:
             10.0.x
       - uses: actions/setup-go@v6
         with:
-          go-version: "1.25"
+          go-version: "1.26"
       - run: go install cuelang.org/go/cmd/cue@v0.17.1
       # The shared export check compares with the CLI of the pinned docuconf-go.
       - name: Install the docuconf CLI

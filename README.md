@@ -9,7 +9,8 @@ TLS key pairs, CA bundles, keystores, JSON config files and licence files.
 
 Part of [docuconf](https://github.com/docuconf). See the
 [specification](https://github.com/docuconf/docuconf-go/blob/main/spec/SPEC.md).
-A complete app: [`examples/orders`](examples/orders).
+A complete app: [`examples/orders`](examples/orders). Roles, conditional inputs and fragments:
+[`examples/shop`](examples/shop).
 
 > **Status:** `0.1.0-alpha`. The contract format is a draft (`v1alpha1`) and the API may change.
 
@@ -506,6 +507,53 @@ nothing special: docuconf validates the environment and files as they are when t
 value still holds a reference when the app starts (it begins with `vault:`, `op://` or `ref+`), the injector did not
 run, and startup fails with `invalid_type` naming the variable and the reference scheme, never the value.
 
+### Conditional inputs, roles and fragments
+
+`[RequiredIf]` makes an input required only while another variable has one value (SPEC §4.2.1). The condition names
+the variable by its environment variable name, and compares with a string (or enum member), an integer or a bool.
+`[Includes]` adds well-known fragments (SPEC §4.8): variables the runtime or a library reads, which the app never binds,
+such as `ASPNETCORE_HTTP_PORTS` (`dotnet-runtime@1`) or `OTEL_EXPORTER_OTLP_ENDPOINT` (`otel@1`).
+
+```csharp
+[ConfigContract("relay", Section = "Relay"), Includes("dotnet-runtime@1", "otel@1")]
+public sealed class RelayOptions
+{
+    [EnvName("TLS_ENABLED"), Description("Serve HTTPS instead of HTTP")]
+    public bool TlsEnabled { get; set; }
+
+    [EnvName("CA_SUBJECT"), RequiredIf("TLS_ENABLED", true), Description("Subject of the CA that signs client certificates")]
+    public string? ClientCaSubject { get; set; }
+
+    [TextFile("/etc/relay/allow.txt"), RequiredIf("TLS_ENABLED", true), Description("Client names allowed over TLS")]
+    public string? Allowlist { get; set; }
+}
+```
+
+A conditional input is optional otherwise, so it has no initializer, and a value type is nullable. At startup the
+condition reads the variable's bound value (configuration, else its initializer); a variable with a violation of its own
+makes nothing required: `CA_SUBJECT: is required when TLS_ENABLED is true (Relay:ClientCaSubject)`. A fragment's
+variables are in the contract, so the platform may set them under its unknown-variable check, and startup checks their
+values like any other; a variable the app declares itself replaces the fragment's.
+
+`[Roles]` declares the roles one image runs as, one per kind of process (SPEC §4.9), and on an input, the roles that
+use it. Declare the roles on the options class, or with `[assembly: Roles(...)]` when the app has several:
+
+```csharp
+[ConfigContract("shop", Section = "Shop"), Roles("web", "worker")]
+public sealed class ShopOptions
+{
+    [Required, Roles("web"), Description("Origins the web server accepts")]
+    public string[]? AllowedOrigins { get; set; }
+
+    [Required, Roles("worker"), Description("Queues the worker takes jobs from")]
+    public string[]? Queues { get; set; }
+}
+```
+
+The contract gets `DOCUCONF_ROLE`, a required enum of the roles, which the platform sets to the workload's role.
+docuconf declares it and checks it at startup; then only the inputs the role uses are required. With no role, or one
+the contract does not declare, the role is the one problem reported.
+
 ### Contract-first
 
 When the contract comes first (written by hand in CUE, or another app's), validate an environment against it
@@ -539,6 +587,13 @@ fails with `schema_mismatch`, naming the location and keyword (`/perMinute fails
 the value; `minLength` and `maxLength` count code points, as in the other SDKs. A schema JsonSchema.Net cannot read,
 or one with a `$schema` other than 2020-12, is an error when the contract is read.
 
+An input with `requiredIf: {VAR: value}` (SPEC §4.2.1) is required while the condition variable's loaded value (the
+environment, an overlay, the selected profile, or its default) is that value: `CA_SUBJECT: is required when
+TLS_ENABLED is true`. A condition variable with a violation of its own makes nothing required. In a contract with
+`roles` (SPEC §4.9), the workload's role is `DOCUCONF_ROLE`, and an input whose `roles` leave it out is optional: with
+no role, or one the contract does not declare, only the inputs every role uses are required. A fragment's variables
+(`includes`, SPEC §4.8) are in the contract inline, and read like any other.
+
 ### Conformance
 
 The tests run docuconf's shared conformance suite (SPEC §12) through the contract-first mode. They read
@@ -552,8 +607,12 @@ DOCUCONF_CONFORMANCE=../docuconf-go/conformance/cases.json DOCUCONF_REQUIRE_CONF
 Without the file the test is skipped, unless `DOCUCONF_REQUIRE_CONFORMANCE=1` (as in CI). Each case's files are
 written under a new directory, which is its `DOCUCONF_FILE_ROOT`.
 
+`cases.pending.json`, next to `cases.json`, holds the cases of features not every SDK supports yet. A second test runs
+it: a case with a tag this runner knows must pass, and one with a tag it does not know is skipped without failing.
+
 **Capability tags skipped: none.** The runner keeps an allow-list of the tags it supports, which is every tag in the
-suite: `int64`, `json-schema`, `key-set`, `deprecated`, `strict-parsing`, `files`, `profiles` and `overlays`. A case
+suite: `int64`, `json-schema`, `key-set`, `deprecated`, `strict-parsing`, `files`, `profiles`, `overlays`,
+`required-if` and `roles`. A case
 with a tag it does not know is skipped, never run, and a skip fails the test, so a new tag shows up as a failure
 rather than a silent skip. PKCS#12 keystores (AES-256 with PBKDF2) are opened with .NET's own reader, and an Ed25519
 key is matched to its certificate by docuconf itself, since .NET has no Ed25519 key type. CI runs the suite on Linux.
